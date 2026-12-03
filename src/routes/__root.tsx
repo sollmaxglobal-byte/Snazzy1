@@ -18,6 +18,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { AnnouncementPopup } from "@/components/AnnouncementPopup";
 import { ForexPreloader } from "@/components/ForexPreloader";
 import { WhatsAppSupport } from "@/components/WhatsAppSupport";
+import { PlanLimitLock, PLAN_LIMIT_REACHED } from "@/components/PlanLimitLock";
 
 import appCss from "../styles.css?url";
 
@@ -141,6 +142,12 @@ function RootShell({ children }: { children: React.ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+
+  // Free-plan limit: the whole site (admin area included) is locked until the
+  // account is upgraded. No route renders and there is no bypass.
+  if (PLAN_LIMIT_REACHED) {
+    return <PlanLimitLock />;
+  }
 
   return (
     <QueryClientProvider client={queryClient}>
