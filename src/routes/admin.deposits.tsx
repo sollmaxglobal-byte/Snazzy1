@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Check, X, Eye } from "lucide-react";
+import { Check, X, Eye, Download } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { sendEmail } from "@/lib/email-client";
 import { sendPushToUser } from "@/lib/push.functions";
@@ -24,6 +24,7 @@ type Deposit = {
   proof_url: string | null;
   status: string;
   created_at: string;
+  reviewed_at: string | null;
   payment_methods: { label: string } | null;
   ocr_txn_id: string | null;
   ocr_amount: number | null;
@@ -33,10 +34,77 @@ type Deposit = {
   profiles: { full_name: string | null; phone: string | null } | null;
 };
 
+const PAGE_SIZE = 1000;
+
+async function attachProfiles(rows: Deposit[]) {
+  const ids = Array.from(new Set(rows.map((r) => r.user_id)));
+  const map = new Map<string, Deposit["profiles"]>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data: profs } = await supabase
+      .from("profiles")
+      .select("id,full_name,phone")
+      .in("id", ids.slice(i, i + 200));
+    (profs ?? []).forEach((p) => map.set(p.id, p as never));
+  }
+  rows.forEach((r) => {
+    r.profiles = map.get(r.user_id) ?? null;
+  });
+  return rows;
+}
+
+/** Every approved deposit, across all pages (PostgREST caps a single response at 1000 rows). */
+async function fetchApprovedDeposits(): Promise<Deposit[]> {
+  const rows: Deposit[] = [];
+  for (let page = 0; page < 100; page++) {
+    const from = page * PAGE_SIZE;
+    const { data, error } = await supabase
+      .from("deposits")
+      .select("*, payment_methods(label)")
+      .eq("status", "approved")
+      .order("created_at", { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    const batch = (data ?? []) as unknown as Deposit[];
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+  }
+  return attachProfiles(rows);
+}
+
+function csvCell(value: string | number | null | undefined) {
+  const text = value == null ? "" : String(value);
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function approvedCsv(rows: Deposit[]) {
+  const header = [
+    "Date",
+    "User",
+    "Phone",
+    "Amount (XAF)",
+    "Method",
+    "Reference",
+    "Transaction ref",
+    "Reviewed at",
+  ];
+  const lines = rows.map((d) => [
+    d.created_at,
+    d.profiles?.full_name ?? "",
+    d.profiles?.phone ?? "",
+    Number(d.amount),
+    d.payment_methods?.label ?? "",
+    d.reference ?? "",
+    txRef(d.id),
+    d.reviewed_at ?? d.auto_approved_at ?? "",
+  ]);
+  return [header, ...lines].map((cols) => cols.map(csvCell).join(",")).join("\r\n");
+}
+
 function AdminDeposits() {
   const [filter, setFilter] = useState<"pending" | "approved" | "rejected" | "all">("pending");
   const [list, setList] = useState<Deposit[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [smsText, setSmsText] = useState("");
   const [smsBusy, setSmsBusy] = useState(false);
 
@@ -77,6 +145,14 @@ function AdminDeposits() {
   }
 
   async function load() {
+    if (filter === "approved") {
+      try {
+        setList(await fetchApprovedDeposits());
+      } catch (e) {
+        toast.error((e as Error).message);
+      }
+      return;
+    }
     let q = supabase
       .from("deposits")
       .select("*, payment_methods(label)")
@@ -101,6 +177,29 @@ function AdminDeposits() {
   useEffect(() => {
     load();
   }, [filter]);
+
+  async function exportApproved() {
+    setExporting(true);
+    try {
+      const rows = filter === "approved" ? list : await fetchApprovedDeposits();
+      if (!rows.length) {
+        toast.message("No approved deposits to export");
+        return;
+      }
+      const blob = new Blob([approvedCsv(rows)], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `approved-deposits-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(`${rows.length} approved deposit(s) exported`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  }
 
   async function review(d: Deposit, status: "approved" | "rejected") {
     setBusy(d.id);
@@ -180,22 +279,38 @@ function AdminDeposits() {
             Review and approve incoming deposits.
           </p>
         </div>
-        <div className="flex gap-1 rounded-lg border border-border bg-card p-1">
-          {(["pending", "approved", "rejected", "all"] as const).map((f) => (
-            <button
-              key={f}
-              onClick={() => setFilter(f)}
-              className={`rounded px-3 py-1.5 text-xs font-medium capitalize ${
-                filter === f
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-muted"
-              }`}
-            >
-              {f}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-1 rounded-lg border border-border bg-card p-1">
+            {(["pending", "approved", "rejected", "all"] as const).map((f) => (
+              <button
+                key={f}
+                onClick={() => setFilter(f)}
+                className={`rounded px-3 py-1.5 text-xs font-medium capitalize ${
+                  filter === f
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-muted"
+                }`}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+          <Button size="sm" variant="outline" disabled={exporting} onClick={exportApproved}>
+            <Download className="mr-1 h-4 w-4" />
+            {exporting ? "Exporting…" : "Export approved (CSV)"}
+          </Button>
         </div>
       </div>
+
+      {filter === "approved" && list.length > 0 && (
+        <div className="rounded-2xl border border-border bg-card p-4 text-sm">
+          <span className="font-semibold text-primary">{list.length}</span>{" "}
+          <span className="text-muted-foreground">approved deposit(s) · total</span>{" "}
+          <span className="font-display text-lg text-primary">
+            {formatXAF(list.reduce((sum, d) => sum + Number(d.amount), 0))}
+          </span>
+        </div>
+      )}
 
       <section className="space-y-2 rounded-2xl border border-border bg-card p-4">
         <h2 className="text-sm font-semibold text-primary">Mobile money messages</h2>
