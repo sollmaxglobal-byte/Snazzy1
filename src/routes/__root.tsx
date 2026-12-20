@@ -18,7 +18,6 @@ import { Toaster } from "@/components/ui/sonner";
 import { AnnouncementPopup } from "@/components/AnnouncementPopup";
 import { ForexPreloader } from "@/components/ForexPreloader";
 import { WhatsAppSupport } from "@/components/WhatsAppSupport";
-import { PlanLimitLock, PLAN_LIMIT_REACHED, useUnlockCountdown } from "@/components/PlanLimitLock";
 
 import appCss from "../styles.css?url";
 
@@ -142,14 +141,6 @@ function RootShell({ children }: { children: React.ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  const { remainingMs, unlocked } = useUnlockCountdown();
-
-  // Free-plan limit: the payment confirmation screen stands in for the whole
-  // site (admin area included) until its 10-minute countdown ends, then every
-  // route opens normally.
-  if (PLAN_LIMIT_REACHED && !unlocked) {
-    return <PlanLimitLock remainingMs={remainingMs} />;
-  }
 
   return (
     <QueryClientProvider client={queryClient}>
