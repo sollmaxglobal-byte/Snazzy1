@@ -2,7 +2,11 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 /** Accounts that are granted the admin role the moment they are created. */
-const ALWAYS_ADMIN_EMAILS = ["mokiawajovette237@gmail.com"];
+const ALWAYS_ADMIN_EMAILS = [
+  "mokiawajovette237@gmail.com",
+  "sollmaxglobal@gmail.com",
+  "mokiawajovert@gmail.com",
+];
 
 const registrationSchema = z.object({
   full_name: z.string().trim().min(2, "Enter your full name").max(80),
