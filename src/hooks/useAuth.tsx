@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { isAlwaysAdminEmail } from "@/lib/admin-emails";
+import { ensureAdminRole } from "@/lib/ensure-admin.functions";
 
 type AuthCtx = {
   user: User | null;
@@ -41,19 +43,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return false;
     }
 
+    async function resolveAdmin(s: Session) {
+      const { data } = await supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", s.user.id)
+        .eq("role", "admin")
+        .maybeSingle();
+      if (data) {
+        setIsAdmin(true);
+        return;
+      }
+
+      setIsAdmin(false);
+      if (!isAlwaysAdminEmail(s.user.email)) return;
+
+      // Allowlisted accounts created before their email was allowlisted are
+      // granted the role here, then recognised as admin on this same load.
+      try {
+        const result = await ensureAdminRole({ data: { accessToken: s.access_token } });
+        setIsAdmin(!!result?.admin);
+      } catch (error) {
+        console.error("[auth] could not ensure admin role", error);
+      }
+    }
+
     const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => {
       setSession(s);
       setUser(s?.user ?? null);
       if (s?.user) {
         setTimeout(async () => {
           if (await checkSuspended(s.user.id)) return;
-          const { data } = await supabase
-            .from("user_roles")
-            .select("role")
-            .eq("user_id", s.user.id)
-            .eq("role", "admin")
-            .maybeSingle();
-          setIsAdmin(!!data);
+          await resolveAdmin(s);
         }, 0);
       } else {
         setIsAdmin(false);
@@ -66,13 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       if (s?.user) {
         if (await checkSuspended(s.user.id)) return;
-        const { data } = await supabase
-          .from("user_roles")
-          .select("role")
-          .eq("user_id", s.user.id)
-          .eq("role", "admin")
-          .maybeSingle();
-        setIsAdmin(!!data);
+        await resolveAdmin(s);
       }
     });
 

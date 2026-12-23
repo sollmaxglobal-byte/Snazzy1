@@ -1,8 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-
-/** Accounts that are granted the admin role the moment they are created. */
-const ALWAYS_ADMIN_EMAILS = ["mokiawajovette237@gmail.com"];
+import { isAlwaysAdminEmail } from "@/lib/admin-emails";
 
 const registrationSchema = z.object({
   full_name: z.string().trim().min(2, "Enter your full name").max(80),
@@ -43,7 +41,7 @@ export const registerAccount = createServerFn({ method: "POST" })
 
     const userId = created.user?.id ?? null;
     const email = data.email.trim().toLowerCase();
-    if (userId && ALWAYS_ADMIN_EMAILS.includes(email)) {
+    if (userId && isAlwaysAdminEmail(email)) {
       const { error: roleError } = await supabaseAdmin
         .from("user_roles")
         .insert({ user_id: userId, role: "admin" });
